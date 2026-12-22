@@ -279,7 +279,7 @@ async function run() {
   await typeBlock(WISH2, { center: true });
   gap(2);
 
-  await typeBlock(CAKE_TEXT, { center: true, delay: 200 });
+  await typeBlock(CAKE_TEXT, { center: true });
   await sleep(2000);
   gap(2);
 
@@ -291,7 +291,7 @@ async function run() {
   gap(2);
 
   await sleep(300);
-  await typeBlock(FINAL_WISH, { center: true, delay: 20 });
+  await typeBlock(FINAL_WISH, { center: true });
 
   const btn = make("button", "replay");
   btn.textContent = "Replay";
