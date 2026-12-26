@@ -48,7 +48,8 @@ const CAKE_TEXT = `Wait for the cake and candles <(￣︶￣)>
 Hope you enjoy it(－ｏ⌒)`;
 
 const FINAL_WISH = `Have a great day dear...ᵔᴥᵔ
-Many many happy returns of the day
+Many many happy returns of the day! ❤️
+Wishing you a very Happy New Year too!! 🎉✨
 I wish you happiness, and all the good things life has to offer <3`;
 
 const HBD = [
@@ -105,6 +106,22 @@ const TEDDY = [
 // ---------- helpers ----------
 const screen = document.getElementById("screen");
 const music = document.getElementById("music");
+const introMusic = document.getElementById("introMusic");
+
+// Lowers the volume to silence over `ms`, then pauses.
+function fadeOut(audio, ms) {
+  return new Promise((resolve) => {
+    const start = performance.now(), from = audio.volume;
+    const timer = setInterval(() => {
+      const k = Math.min(1, (performance.now() - start) / ms);
+      audio.volume = from * (1 - k);
+      if (k < 1) return;
+      clearInterval(timer);
+      audio.pause();
+      resolve();
+    }, 50);
+  });
+}
 // let fast = false;
 
 // const sleep = (ms) => new Promise((r) => setTimeout(r, fast ? ms / 10 : ms));
@@ -179,9 +196,16 @@ async function revealLines(pre, lines, delay = 300) {
   }
 }
 
-function artBlock(cls = "art") {
+function artBlock(cls = "art", cols) {
   const wrap = make("div", "art-wrap");
-  return make("pre", cls, wrap);
+  const pre = make("pre", cls, wrap);
+  if (cols) pre.style.setProperty("--cols", cols);
+  return pre;
+}
+
+// Width in characters of the widest line, ignoring any HTML tags.
+function widestLine(lines) {
+  return Math.max(...lines.map((l) => graphemes(l.replace(/<[^>]*>/g, "")).length));
 }
 
 // ---------- image -> ascii ----------
@@ -199,7 +223,8 @@ async function showAsciiImage(src) {
   let img, data, cols, rows;
   try {
     img = await loadImage(src);
-    cols = window.innerWidth < 700 ? 90 : 155;
+    const w = screen.clientWidth;
+    cols = w < 480 ? 70 : w < 900 ? 100 : 155;
     rows = Math.max(1, Math.floor((img.height * cols) / img.width * 0.45));
     const canvas = document.createElement("canvas");
     canvas.width = cols;
@@ -213,12 +238,9 @@ async function showAsciiImage(src) {
     return;
   }
 
-  // Size the font so `cols` characters exactly fill the screen width.
-  const cw = screen.clientWidth / cols;
+  // CSS sizes the font so `cols` characters exactly fill the screen width.
   const box = make("pre", "ascii-img");
-  box.style.fontSize = `${cw / 0.6}px`;
-  box.style.lineHeight = `${cw / 0.45}px`;
-  box.style.width = `${cw * cols}px`;
+  box.style.setProperty("--cols", cols);
 
   const cells = [];
   for (let y = 0; y < rows; y++) {
@@ -264,12 +286,9 @@ async function showEye() {
     .filter((l) => l.length);
   const cols = Math.max(...lines.map((l) => l.length));
 
-  // Size the font so the widest line exactly fills the screen width.
-  const cw = screen.clientWidth / cols;
+  // CSS sizes the font so the widest line exactly fills the screen width.
   const box = make("pre", "ascii-img");
-  box.style.fontSize = `${cw / 0.6}px`;
-  box.style.lineHeight = `${cw / 0.45}px`;
-  box.style.width = `${cw * cols}px`;
+  box.style.setProperty("--cols", cols);
 
   const cells = lines.flatMap((l) => [...Array.from(l, (ch) => [ch, null]), ["\n", null]]);
   await typeArt(box, cells);
@@ -304,18 +323,28 @@ async function teddy() {
 }
 
 async function cake() {
-  const pre = artBlock();
   const lines = CAKE.map(([indent, html]) => " ".repeat(indent) + html);
+  const pre = artBlock("art", widestLine(lines));
   await revealLines(pre, lines, 300);
 }
 
+// Types "Loading", bounces the three dots for `ms`, then leaves them still.
+async function loading(ms = 5000) {
+  const box = make("div", "text wish-font");
+  await typeText(box, "Loading");
+  const dots = make("span", "dots", box);
+  for (let i = 0; i < 3; i++) make("span", "", dots).textContent = ".";
+  follow();
+  await sleep(ms);
+  dots.classList.add("done");
+}
+
 async function run() {
-  await typeBlock(MSG, { cls: "y" });
+  await typeBlock(MSG, { cls: "msg wish-font" });
   gap(2);
 
-  await typeBlock("Loading...");
   preloadRose(); // heavy 3D setup happens during this quiet pause
-  await sleep(3000);
+  await Promise.all([fadeOut(introMusic, 2500), loading()]);
   gap(2);
 
   // Music starts when the picture appears, like the original.
@@ -323,26 +352,27 @@ async function run() {
   await showAsciiImage(IMAGE_SRC);
   gap(3);
 
-  await typeBlock(WISH, { center: true });
+  await typeBlock(WISH, { center: true, cls: "r hand-font" });
   await sleep(2000);
   gap(2);
 
-  await typeBlock("Loading...");
-  await sleep(1000);
+  await loading();
   gap(2);
 
+  // All three words share one size, set by the widest so they match.
+  const hbdCols = widestLine(HBD.flatMap((b) => b.split("\n")));
   for (const block of HBD) {
-    const pre = artBlock("art y");
+    const pre = artBlock("art y", hbdCols);
     await revealLines(pre, block.split("\n"), 120);
     gap(1);
   }
   await sleep(1000);
   gap(2);
 
-  await typeBlock(WISH2, { center: true });
+  await typeBlock(WISH2, { center: true, cls: "r hand-font" });
   gap(2);
 
-  await typeBlock(CAKE_TEXT, { center: true });
+  await typeBlock(CAKE_TEXT, { center: true, cls: "r hand-font" });
   await sleep(2000);
   gap(2);
 
@@ -354,7 +384,7 @@ async function run() {
   gap(2);
 
   await sleep(300);
-  await typeBlock(FINAL_WISH, { center: true });
+  await typeBlock(FINAL_WISH, { center: true, cls: "r hand-font" });
 
   await sleep(3000);
   await showRose();
@@ -454,6 +484,9 @@ startSnow();
 document.getElementById("startBtn").addEventListener("click", () => {
   document.getElementById("start").remove();
   // document.getElementById("hint").hidden = false;
+
+  // Intro music plays while the first message types out.
+  introMusic.play().catch(() => {});
 
   // Unlock audio playback now (browsers need a click); real playback starts later.
   music.play().then(() => { music.pause(); music.currentTime = 0; }).catch(() => {});

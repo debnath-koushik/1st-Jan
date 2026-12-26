@@ -2,14 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Code White Rose</title>
 <!-- One HTML file. Needs internet once, to load three.js. Drag = rotate, scroll = zoom, R = replay, Space = pause -->
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#0a0c0f;font-family:system-ui,'Segoe UI',sans-serif}
 canvas{display:block}
-#hint{position:fixed;bottom:14px;width:100%;text-align:center;color:#6a6e7c;font:12px ui-monospace,Consolas,monospace;pointer-events:none}
+#hint{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));left:0;right:0;padding:0 12px;text-align:center;color:#6a6e7c;font:12px ui-monospace,Consolas,monospace;pointer-events:none}
+#hint .touch{display:none}
+@media (hover:none) and (pointer:coarse){#hint .mouse{display:none}#hint .touch{display:inline}}
+canvas{touch-action:none}
+#words{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Corinthia:wght@400;700&display=swap" rel="stylesheet">
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
 "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
@@ -17,7 +24,8 @@ canvas{display:block}
 </head>
 <body>
 <canvas id="gl"></canvas>
-<div id="hint">drag to rotate · scroll to zoom · R replay · Space pause</div>
+<canvas id="words"></canvas>
+<div id="hint"><span class="mouse">drag to rotate · scroll to zoom · R replay · Space pause</span><span class="touch">drag to rotate · pinch to zoom</span></div>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -295,6 +303,51 @@ function resize(){const W=innerWidth,H=innerHeight;cam.aspect=W/H;cam.updateProj
  const tn=Math.tan(17*Math.PI/180);fit=Math.max(3.4/tn,2.2/(tn*cam.aspect))} // fits phone and desktop
 addEventListener('resize',resize);resize();
 
+/* ---------------- words above the rose: fade in, then blow away like dust ---------------- */
+const WORDS='Here is it for you', W_IN=15, W_OUT=20, SWEEP=1.4; // seconds; SWEEP = time for the dust to cross the text
+const words=document.getElementById('words'), wx=words.getContext('2d');
+let dust=[], wBox=null, wFont='', wLoading=false;
+function buildWords(){const W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
+ words.width=W*dpr;words.height=H*dpr;wx.setTransform(dpr,0,0,dpr,0,0);
+ const c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');
+ let size=Math.min(W*.12,H*.11,120);x.font=`700 ${size}px Corinthia, cursive`;
+ const maxW=W*.88, mw=x.measureText(WORDS).width;if(mw>maxW)size*=maxW/mw; // never wider than the screen
+ wFont=`700 ${size}px Corinthia, cursive`;
+ x.font=wFont;x.textAlign='center';x.textBaseline='middle';x.fillStyle='#fff';
+ const m=x.measureText(WORDS), w=m.width, asc=m.actualBoundingBoxAscent, desc=m.actualBoundingBoxDescent;
+ // bottom of the letters at 20% of the height, just above the rose; lower only if it would hit the Replay button
+ let cy=Math.max(H*.2-desc, asc+10);
+ if(W/2+w/2>W-130)cy=Math.max(cy,asc+56);
+ wBox={cx:W/2,cy,left:W/2-w/2,w};
+ x.fillText(WORDS,W/2,cy);
+ // every few pixels of the drawn letters becomes one speck of dust
+ const x0=Math.max(0,Math.floor(wBox.left-size*.3)), y0=Math.max(0,Math.floor(cy-size));
+ const bw=Math.min(W-x0,Math.ceil(w+size*.6)), bh=Math.min(H-y0,Math.ceil(size*2));
+ const d=x.getImageData(x0,y0,bw,bh).data, r=rng(7), step=W<600?1:2;
+ dust=[];
+ for(let py=0;py<bh;py+=step)for(let px=0;px<bw;px+=step){if(d[(py*bw+px)*4+3]<100)continue;
+  const X=x0+px,Y=y0+py;
+  dust.push({x:X,y:Y,delay:Math.max(0,(X-wBox.left)/w*SWEEP-r()*.3),vx:20+r()*60,vy:-(15+r()*50),ph:r()*6.28,life:1.4+r()*1.6,s:1+r()*1.2})}}
+addEventListener('resize',()=>{if(wBox)buildWords()});
+function drawWords(){
+ wx.clearRect(0,0,words.width,words.height);
+ if(t<W_IN-1)return;
+ if(!wBox){if(!wLoading){wLoading=true;document.fonts.load('700 100px Corinthia').catch(()=>{}).finally(buildWords)}return}
+ if(t<W_IN)return;
+ const a=t-W_OUT, sweepX=a<0?-Infinity:wBox.left+a/SWEEP*wBox.w; // letters left of sweepX have turned to dust
+ if(sweepX<wBox.left+wBox.w+40){
+  wx.save();
+  if(a>0){wx.beginPath();wx.rect(sweepX,0,innerWidth,innerHeight);wx.clip()}
+  wx.globalAlpha=ss(W_IN,W_IN+1.5,t);wx.font=wFont;wx.textAlign='center';wx.textBaseline='middle';
+  wx.shadowColor='rgba(255,236,200,.7)';wx.shadowBlur=18;wx.fillStyle='#fffaf0';
+  wx.fillText(WORDS,wBox.cx,wBox.cy);wx.restore()}
+ if(a<=0)return;
+ wx.fillStyle='#fff4e0';
+ for(const p of dust){const l=a-p.delay;if(l<0)continue;const k=l/p.life;if(k>=1)continue;
+  const X=p.x+p.vx*l+12*l*l+Math.sin(l*2.5+p.ph)*10*l, Y=p.y+p.vy*l-8*l*l, s=p.s*(1-k*.5);
+  wx.globalAlpha=(1-k)*(1-k)*.9;wx.fillRect(X,Y,s,s)}
+ wx.globalAlpha=1}
+
 /* ---------------- timeline (seconds) ---------------- */
 let t=0,paused=false,last=performance.now();
 function setTime(){
@@ -315,6 +368,7 @@ function setTime(){
   cam.position.set(Math.sin(th)*d,hy,Math.cos(th)*d);controls.target.set(0,ty,0)}
  controls.autoRotate=manual&&!paused&&t>14;controls.autoRotateSpeed=3.3; // keeps turning after a drag
  controls.update(1/60);
+ drawWords();
 }
 addEventListener('keydown',e=>{if(e.code==='Space'){paused=!paused;e.preventDefault()}
  if(e.key==='r'||e.key==='R'){t=0;manual=false}});
