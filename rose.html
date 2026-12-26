@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Code White Rose (ASCII)</title>
-<!-- One HTML file. Needs internet once, to load three.js. Drag = rotate, scroll = zoom, R = replay, Space = pause, C = copy frame as text, D = detail level -->
+<title>Code White Rose</title>
+<!-- One HTML file. Needs internet once, to load three.js. Drag = rotate, scroll = zoom, R = replay, Space = pause -->
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#0a0c0f;font-family:system-ui,'Segoe UI',sans-serif}
-canvas{display:block;width:100vw;height:100vh;touch-action:none}
+canvas{display:block}
 #hint{position:fixed;bottom:14px;width:100%;text-align:center;color:#6a6e7c;font:12px ui-monospace,Consolas,monospace;pointer-events:none}
 </style>
 <script type="importmap">
@@ -16,11 +16,15 @@ canvas{display:block;width:100vw;height:100vh;touch-action:none}
 </script>
 </head>
 <body>
-<canvas id="ascii"></canvas>
-<div id="hint">drag to rotate · scroll to zoom · R replay · Space pause · C copy frame · D detail</div>
+<canvas id="gl"></canvas>
+<div id="hint">drag to rotate · scroll to zoom · R replay · Space pause</div>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), lerp=(a,b,t)=>a+(b-a)*t;
 const ss=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t)};
@@ -30,17 +34,19 @@ const V=(x,y,z)=>new THREE.Vector3(x,y,z);
 const col=h=>new THREE.Color(h);
 
 /* ---------------- renderer ---------------- */
-const screen=document.getElementById('ascii'), out=screen.getContext('2d');
-const canvas=document.createElement('canvas'); // hidden 3D picture
-const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
-renderer.setClearColor(0x000000,0);
+const canvas=document.getElementById('gl');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
 renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 const scene=new THREE.Scene();
 const cam=new THREE.PerspectiveCamera(34,1,.1,100);
 
-const hemi=new THREE.HemisphereLight(0xfff8ee,0x4a4434,.55);scene.add(hemi);
-const key=new THREE.DirectionalLight(0xfff3e2,2.5);key.position.set(-3.5,9,5);key.target.position.set(0,3,0);
+/* plain backdrop */
+scene.background=col('#0d0f13');
+
+const hemi=new THREE.HemisphereLight(0xfff8ee,0x77705c,1.05);scene.add(hemi);
+const key=new THREE.DirectionalLight(0xfff3e2,2.0);key.position.set(-3.5,9,5);key.target.position.set(0,3,0);
 key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.normalBias=.025;key.shadow.radius=5;
 Object.assign(key.shadow.camera,{left:-3,right:3,top:4,bottom:-4,near:1,far:18});scene.add(key,key.target);
 const rim=new THREE.DirectionalLight(0xdfe6ff,.8);rim.position.set(5,4,-6);scene.add(rim);
@@ -59,19 +65,9 @@ function living(mat){ // solid surface appears from the bottom up
    .replace('void main() {','void main() {\n if(vH>uSolid) discard;')
    .replace('#include <opaque_fragment>','outgoingLight+=vec3(.25,1.,.4)*smoothstep(.25,0.,uSolid-vH)*.5;\n#include <opaque_fragment>')};
  return mat}
-const wireMat=new THREE.ShaderMaterial({uniforms:U,wireframe:true,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
- vertexShader:`varying float vH; void main(){ vec3 transformed=position; vec4 p=vec4(position,1.);
- #ifdef USE_INSTANCING
-  p=instanceMatrix*p;
- #endif
- ${VERT_H} gl_Position=projectionMatrix*modelViewMatrix*p; }`,
- fragmentShader:`uniform float uGrow; uniform float uSolid; varying float vH; void main(){
- if(vH>uGrow||vH<uSolid) discard; float f=smoothstep(.35,0.,uGrow-vH);
- gl_FragColor=vec4(vec3(.12,.55,.22)*(.6+f),.55+.4*f); }`});
 const wires=[];
 const plant=new THREE.Group();scene.add(plant);
-function add(geo,mat,parent=plant){const m=new THREE.Mesh(geo,mat);m.castShadow=m.receiveShadow=true;parent.add(m);
- const w=new THREE.Mesh(geo,wireMat);m.add(w);wires.push(w);return m}
+function add(geo,mat,parent=plant){const m=new THREE.Mesh(geo,mat);m.castShadow=m.receiveShadow=true;parent.add(m);return m}
 const std=o=>living(new THREE.MeshStandardMaterial({side:THREE.DoubleSide,roughness:.7,...o}));
 
 /* parametric surface helper */
@@ -80,7 +76,7 @@ function surface(nu,nv){const g=new THREE.PlaneGeometry(1,1,nu,nv);
   p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere()};return g}
 
 /* ---------------- stem, thorns ---------------- */
-const stemCurve=new THREE.CatmullRomCurve3([V(.12,-1.6,0),V(-.04,.1,.03),V(.05,1.6,-.02),V(0,3.05,0)]);
+const stemCurve=new THREE.CatmullRomCurve3([V(.09,-1.35,0),V(.015,0,0),V(-.02,1.6,0),V(0,3.0,0)]);
 /* bark skin: fine lengthwise fibres, pale pores, a blush of red-brown */
 function stemSkin(bump){const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d'),r=rng(31);
  x.fillStyle=bump?'#808080':'#557a36';x.fillRect(0,0,512,512);
@@ -89,7 +85,16 @@ function stemSkin(bump){const c=document.createElement('canvas');c.width=c.heigh
  for(let i=0;i<900;i++){x.fillStyle=r()<.5?'rgba(215,225,160,.22)':'rgba(20,35,10,.25)';x.fillRect(r()*512,r()*512,20+r()*90,1+r()*2)} // u runs along the stem
  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(5,1);if(!bump)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t}
 const stemMat=std({map:stemSkin(false),bumpMap:stemSkin(true),bumpScale:1.5,roughness:.48});
-add(new THREE.TubeGeometry(stemCurve,160,.072,20),stemMat);
+const stemRadius=u=>lerp(.086,.066,ss(0,.85,u))+.085*Math.pow(ss(.9,1,u),1.6); // tapered, flares into the flower
+{const N=200,M=28,g=new THREE.TubeGeometry(stemCurve,N,1,M),p=g.attributes.position;
+ for(let i=0;i<=N;i++){const u=i/N,c=stemCurve.getPointAt(u),rad=stemRadius(u);
+  for(let j=0;j<=M;j++){const n=i*(M+1)+j,v=V().fromBufferAttribute(p,n).sub(c).multiplyScalar(rad).add(c);
+   if(i===0)v.y+=(v.x-c.x)*.7; // slanted florist's cut
+   p.setXYZ(n,v.x,v.y,v.z)}}
+ g.computeVertexNormals();add(g,stemMat);
+ const pts=[stemCurve.getPointAt(0)];for(let j=0;j<=M;j++)pts.push(V().fromBufferAttribute(p,j));
+ const cap=new THREE.BufferGeometry().setFromPoints(pts),ix=[];for(let j=1;j<=M;j++)ix.push(0,j,j+1);
+ cap.setIndex(ix);cap.computeVertexNormals();add(cap,std({color:0xb9c98a}))}
 /* curved rose thorns: broad flat base, hooked downward, green turning red-brown at the tip */
 function thornGeo(){const g=new THREE.ConeGeometry(.045,.17,12,10);g.translate(0,.085,0);
  const p=g.attributes.position,C=[],a=col('#6d8a3c'),b=col('#9a4a2e'),c=new THREE.Color();
@@ -98,9 +103,9 @@ function thornGeo(){const g=new THREE.ConeGeometry(.045,.17,12,10);g.translate(0
   p.setX(i,p.getX(i)-h*h*.06);c.copy(a).lerp(b,ss(.1,.8,h));C.push(c.r,c.g,c.b)}
  g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();return g}
 const thorn=thornGeo(),thornMat=std({vertexColors:true,roughness:.4});
-for(const [u,a,k] of [[.12,2.6,1],[.2,.4,1.15],[.29,4.4,.7],[.43,3.4,.9],[.48,.2,.65],[.62,5,1],[.79,.9,.75]]){
+for(const [u,a,k] of [[.2,.4,1],[.43,3.4,.85],[.79,.9,.7]]){
  const m=add(thorn,thornMat),out=V(Math.cos(a),0,Math.sin(a)),up=stemCurve.getTangentAt(u);
- m.position.copy(stemCurve.getPointAt(u)).addScaledVector(out,.055);m.scale.setScalar(k*1.4);
+ m.position.copy(stemCurve.getPointAt(u)).addScaledVector(out,stemRadius(u)*.75);m.scale.setScalar(k*1.4);
  const x=up.clone().addScaledVector(out,-up.dot(out)).normalize();
  m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,out,x.clone().cross(out)))}
 
@@ -134,10 +139,12 @@ function leaflet(len,wid){const g=surface(28,80),ph=R()*6;
  return g}
 function compound(u,angle,size,rise){
  const at0=stemCurve.getPointAt(u),grp=new THREE.Group();grp.position.copy(at0);plant.add(grp);
- add(new THREE.SphereGeometry(.071,16,12),stemMat,grp).scale.set(1.04,2,1.04); // gentle node
  const out=V(Math.cos(angle),0,Math.sin(angle));
  const c=new THREE.CatmullRomCurve3([V(0,0,0),out.clone().multiplyScalar(.45*size).setY(rise*.45*size),out.clone().multiplyScalar(1.05*size).setY(rise*.58*size)]);
- add(new THREE.TubeGeometry(c,32,.02,10),stemMat,grp);
+ {const g=new THREE.TubeGeometry(c,48,1,12),p=g.attributes.position; // stalk widens where it leaves the stem
+  for(let i=0;i<=48;i++){const q=i/48,m=c.getPointAt(q),rad=lerp(.026,.015,q)+.038*Math.pow(1-ss(0,.22,q),2);
+   for(let j=0;j<=12;j++){const n=i*13+j,v=V().fromBufferAttribute(p,n).sub(m).multiplyScalar(rad).add(m);p.setXYZ(n,v.x,v.y,v.z)}}
+  g.computeVertexNormals();add(g,stemMat,grp)}
  const side=V(-out.z,0,out.x);
  for(const [at,sd,len] of [[1,0,.74],[.74,1,.55],[.74,-1,.55],[.42,1,.4],[.42,-1,.4]]){
   const along=out.clone().addScaledVector(side,sd*1.5).setY(rise*.12-(sd?0:.1)).normalize();
@@ -148,14 +155,13 @@ function compound(u,angle,size,rise){
   m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along.clone().cross(nrm),along,nrm));
   leaves.push({m,q:m.quaternion.clone(),ph:R()*6})}
 }
-compound(.36,.25,1.15,.45);
 compound(.54,2.95,1.2,.55);
 compound(.71,-.5,.98,.6);
 
 /* ---------------- sepals ---------------- */
 const HEAD=V(0,3.02,0);
 const head=new THREE.Group();head.position.copy(HEAD);head.scale.setScalar(1.18);plant.add(head);
-add(new THREE.SphereGeometry(.2,24,16),stemMat,head).scale.set(1,.85,1);
+add(new THREE.LatheGeometry([[.05,-.19],[.085,-.15],[.15,-.07],[.18,.02],[.16,.1],[.08,.15]].map(a=>new THREE.Vector2(...a)),32),stemMat,head);
 const sepalMat=std({map:leafMats[0].map,bumpMap:leafMats[0].bumpMap,bumpScale:3,color:0xe4f0c8,roughness:.55});
 const sepals=[...Array(5)].map((_,i)=>({g:surface(14,48),a:i/5*6.283+.3}));
 sepals.forEach(s=>add(s.g,sepalMat,head));
@@ -180,7 +186,7 @@ function petalSkin(bump){const c=document.createElement('canvas');c.width=c.heig
   x.beginPath();x.ellipse(px,py,1+r()*1.5,14+r()*34,(px-512)*-.0008,0,7);x.fill()}
  const t=new THREE.CanvasTexture(c);if(!bump)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t}
 const skin=petalSkin(false);
-const petalMat=std({vertexColors:true,map:skin,bumpMap:petalSkin(true),bumpScale:1.6,roughness:.55,emissive:0x5a5444,emissiveMap:skin,emissiveIntensity:.08});
+const petalMat=std({vertexColors:true,map:skin,bumpMap:petalSkin(true),bumpScale:1.6,roughness:.55,emissive:0x5a5444,emissiveMap:skin,emissiveIntensity:.5});
 const petals=[...Array(NPET)].map((_,i)=>{
  const k=i/(NPET-1); // 0 = heart, 1 = outer
  const g=surface(48,40);
@@ -230,90 +236,70 @@ function shapeRose(open){ if(Math.abs(open-lastOpen)<.001)return; lastOpen=open;
   p.g.userData.set((u,v)=>petalPoint(p,o,u,v))}
  shapeSepals(ss(0,.5,open))}
 
-/* ---------------- drifting petals + fireflies of light ---------------- */
+/* ---------------- SKELETON: glowing structure lines that grow out from the root ----------------
+   Each part contributes its spine, veins and outline. aS = distance travelled from the root (0..1).
+   The lines share the mesh's own vertices, so they follow the petals as they move. */
+const SK_VERT=`attribute float aS; attribute float aA; uniform float uGrow; varying float vS; varying float vA; varying float vH; varying float vF;
+ void main(){ vS=aS; vA=aA; vH=(modelMatrix*vec4(position,1.)).y; vF=smoothstep(.09,0.,uGrow-aS)*step(aS,uGrow);
+ gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); gl_PointSize=vF*aA*7.; }`;
+const skMat=point=>new THREE.ShaderMaterial({uniforms:U,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,vertexShader:SK_VERT,
+ fragmentShader:`uniform float uGrow; uniform float uSolid; varying float vS; varying float vA; varying float vH; varying float vF;
+ void main(){ if(vS>uGrow||vH<uSolid) discard;
+ ${point?'float d=length(gl_PointCoord-.5)*2.; if(d>1.) discard; gl_FragColor=vec4(vec3(.8,1.,.85),(1.-d)*vF*.8);'
+ :'gl_FragColor=vec4(mix(vec3(.3,1.,.5),vec3(.9,1.,.92),vF)*(1.+vF),vA*(.55+.45*vF));'} }`});
+const lineMat=skMat(false), sparkMat=skMat(true);
+function skeleton(mesh,nu,nv,lines,timeOf,alpha){ // grid of (nu+1) x (nv+1) vertices; lines are lists of [i,j]
+ const geo=mesh.geometry, pos=geo.attributes.position, S=new Float32Array(pos.count), ix=[];
+ for(let n=0;n<pos.count;n++)S[n]=timeOf(n%(nu+1)/nu, Math.floor(n/(nu+1))/nv, V().fromBufferAttribute(pos,n));
+ for(const l of lines)for(let q=1;q<l.length;q++)ix.push(l[q-1][1]*(nu+1)+l[q-1][0], l[q][1]*(nu+1)+l[q][0]);
+ const g=new THREE.BufferGeometry();g.setAttribute('position',pos);g.setIndex(ix);
+ g.setAttribute('aS',new THREE.BufferAttribute(S,1));g.setAttribute('aA',new THREE.BufferAttribute(new Float32Array(pos.count).fill(alpha),1));
+ for(const o of[new THREE.LineSegments(g,lineMat),new THREE.Points(g,sparkMat)]){o.frustumCulled=false;mesh.add(o);wires.push(o)}}
+const col_=(i,a,b)=>[...Array(b-a+1)].map((_,q)=>[i,a+q]), row_=(j,a,b)=>[...Array(b-a+1)].map((_,q)=>[a+q,j]);
+function bladeLines(nu,nv,pairs,full){ // midrib, outline, side veins sweeping toward the tip
+ const m=nu/2, L=[col_(m,0,nv),col_(0,0,nv),col_(nu,0,nv),row_(nv,0,nu)];
+ if(full)for(let p=1;p<=pairs;p++)for(const d of[-1,1]){const j0=Math.round(p/(pairs+1.6)*nv),l=[];
+  for(let q=0;q<=m;q++)l.push([m+d*q,Math.min(nv,j0+Math.round(q/m*nv*.2))]);L.push(l)}
+ return L}
+plant.updateMatrixWorld(true);
+const rootH=y=>clamp((y+1.35)/4.35,0,1)*.5; // time at which growth reaches height y on the stem
+const meshes=[];plant.traverse(o=>o.isMesh&&meshes.push(o));
+for(const m of meshes){const P=m.geometry.parameters||{}, type=m.geometry.type, inHead=m.parent===head;
+ const petal=petals.find(q=>q.g===m.geometry), sepal=sepals.find(q=>q.g===m.geometry);
+ const inLeaf=m.parent!==plant&&!inHead, fromLeafRoot=p=>rootH(m.parent.position.y)+p.applyMatrix4(m.matrix).length()*.2;
+ if(petal){const k=petal.k;const L=bladeLines(48,40,3,k>.82);skeleton(m,48,40,k<.3?[L[0]]:k<.6?[L[0],L[3]]:L,(u,v)=>.6+.24*k+.16*v,lerp(.14,.5,k))}
+ else if(sepal) skeleton(m,14,48,bladeLines(14,48,3,true),(u,v)=>.52+.1*v,.55);
+ else if(type==='PlaneGeometry') skeleton(m,28,80,bladeLines(28,80,7,true),(u,v,p)=>fromLeafRoot(p),.6);
+ else if(type==='TubeGeometry'){const N=P.tubularSegments,M=P.radialSegments, // tube grid: u runs round, v runs along
+   along=[0,1,2,3].map(q=>col_(Math.round(q*M/4),0,N)), rings=[...Array(Math.floor(N/16)+1)].map((_,q)=>row_(q*16,0,M));
+   skeleton(m,M,N,[...along,...rings],(u,v,p)=>inLeaf?fromLeafRoot(p):rootH(p.y),N>100?.6:.45)}
+ else if(type==='LatheGeometry') skeleton(m,5,32,[0,4,8,12,16,20,24,28].map(j=>row_(j,0,5)).concat([col_(3,0,32)]),()=>.5,.5);
+ else if(type==='ConeGeometry') skeleton(m,12,10,[col_(0,0,10),col_(4,0,10),col_(8,0,10),row_(10,0,12)],()=>rootH(m.position.y)+.03,.7);
+}
+
+/* ---------------- drifting petals ---------------- */
 const fallMat=new THREE.MeshStandardMaterial({color:0xf8f4e8,emissive:0x3a372e,side:THREE.DoubleSide,roughness:.7});
 const fallGeo=surface(8,10);fallGeo.userData.set((u,v)=>{const w=.13*Math.pow(Math.sin(v*2.6+.15),.7);return V(u*w,v*.24-.12,(u*u)*.06+v*v*.04)});
 const falling=[...Array(14)].map(()=>{const m=new THREE.Mesh(fallGeo,fallMat);scene.add(m);
  return {m,x:(R()-.5)*4,z:(R()-.5)*2.5,o:R()*7,sp:.3+R()*.3,ph:R()*6}});
-const dustGeo=new THREE.BufferGeometry().setFromPoints([...Array(260)].map(()=>V((R()-.5)*9,R()*8-1.5,(R()-.5)*7-1)));
-const dustMat=new THREE.PointsMaterial({color:0xfff2d0,size:.025,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
-const dust=new THREE.Points(dustGeo,dustMat);scene.add(dust);
-
-/* ---------------- ascii screen ---------------- */
-const RAMP=" .'`,:-~=+*icoahkbdwmO0#%8&@";
-const small=document.createElement('canvas'), sx=small.getContext('2d',{willReadFrequently:true});
-const controls=new OrbitControls(cam,screen);controls.enableDamping=true;controls.enablePan=false;
+/* ---------------- glow, controls, resize ---------------- */
+const composer=new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene,cam));
+const bloom=new UnrealBloomPass(new THREE.Vector2(1,1),.2,.4,.92);composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const controls=new OrbitControls(cam,canvas);controls.enableDamping=true;controls.enablePan=false;
 controls.minDistance=3;controls.maxDistance=26;
 let manual=false;controls.addEventListener('start',()=>manual=true);
-
-/* second picture: every petal, leaf and thorn in its own flat id colour, to find outlines */
-const idRT=new THREE.WebGLRenderTarget(1,1);
-const solids=[];plant.traverse(o=>{if(o.isMesh&&o.material!==wireMat)solids.push(o)});
-falling.forEach(f=>solids.push(f.m));
-const idMats=solids.map((m,i)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,
- uniforms:{uSolid:m.parent===scene?{value:99}:U.uSolid,id:{value:(i+1)/255}},
- vertexShader:'varying float vH; void main(){vH=(modelMatrix*vec4(position,1.)).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
- fragmentShader:'uniform float uSolid,id; varying float vH; void main(){if(vH>uSolid)discard;gl_FragColor=vec4(id,0.,0.,1.);}'}));
-let idBuf;
-function renderIds(){
- const keep=solids.map(m=>m.material), vis=wires.map(w=>w.visible);
- solids.forEach((m,i)=>m.material=idMats[i]);wires.forEach(w=>w.visible=false);dust.visible=false;
- renderer.setRenderTarget(idRT);renderer.clear();renderer.render(scene,cam);
- renderer.readRenderTargetPixels(idRT,0,0,cols,rows,idBuf);renderer.setRenderTarget(null);
- solids.forEach((m,i)=>m.material=keep[i]);wires.forEach((w,i)=>w.visible=vis[i]);dust.visible=true}
-
-const LEVELS=[9,7,5.5]; // character height in px: normal, fine, extra fine
-let level=1,fit=11,cols=0,rows=0,cw=4,ch=7,lines=[];
-function resize(){const W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
- ch=LEVELS[level]; cw=ch*.6; cols=Math.ceil(W/cw); rows=Math.ceil(H/ch);
- screen.width=W*dpr;screen.height=H*dpr;out.setTransform(dpr,0,0,dpr,0,0);
- cam.aspect=cols*cw/(rows*ch);cam.updateProjectionMatrix();renderer.setSize(cols*4,rows*4,false);
- small.width=cols;small.height=rows;idRT.setSize(cols,rows);idBuf=new Uint8Array(cols*rows*4);
- const tn=Math.tan(17*Math.PI/180);fit=Math.max(3.4/tn,2.2/(tn*cam.aspect))*1.4} // fits phone and desktop
+let fit=11;
+function resize(){const W=innerWidth,H=innerHeight;cam.aspect=W/H;cam.updateProjectionMatrix();renderer.setSize(W,H);composer.setSize(W,H);
+ const tn=Math.tan(17*Math.PI/180);fit=Math.max(3.4/tn,2.2/(tn*cam.aspect))} // fits phone and desktop
 addEventListener('resize',resize);resize();
-
-function drawAscii(){
- renderer.render(scene,cam);
- sx.clearRect(0,0,cols,rows);sx.imageSmoothingQuality='high';sx.drawImage(canvas,0,0,cols,rows);
- const d=sx.getImageData(0,0,cols,rows).data;
- renderIds();
- const id=(x,y)=>x<0||y<0||x>=cols||y>=rows?0:idBuf[((rows-1-y)*cols+x)*4];
- const L=new Float32Array(cols*rows);
- for(let i=0;i<L.length;i++)L[i]=(.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2])/255*(d[i*4+3]/255);
-
- out.fillStyle='#0a0c0f';out.fillRect(0,0,screen.clientWidth,screen.clientHeight);
- out.font=`bold ${ch}px ui-monospace,Consolas,Menlo,monospace`;out.textBaseline='top';
- let lastColour='';lines=[];
- for(let y=0;y<rows;y++){let line='';
-  for(let x=0;x<cols;x++){const i=y*cols+x,p=i*4,a=d[p+3]/255,me=id(x,y);
-   if(a<.08){line+=' ';continue}
-   // shading: brightness plus local contrast, so veins and folds show
-   let sum=0,n=0;
-   for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const u=x+dx,w=y+dy;
-    if(u>=0&&w>=0&&u<cols&&w<rows&&id(u,w)===me){sum+=L[w*cols+u];n++}}
-   const tone=clamp(Math.pow(L[i],.85)+(n?(L[i]-sum/n)*2.2:0),0,1);
-   let g=RAMP[Math.round(lerp(4,RAMP.length-1,tone))], boost=1;
-   // outline: this cell lies in front of a neighbouring part
-   let ex=0,ey=0,edge=false;
-   if(me)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const o=id(x+dx,y+dy);
-    if(o<me){ex+=dx*cw;ey+=dy*ch;if(!dx||!dy)edge=true}}
-   if(edge&&(ex||ey)){
-    const an=(Math.atan2(ey,ex)*180/Math.PI+180)%180; // direction pointing outwards
-    g=an<22.5||an>=157.5?'|':an<67.5?'/':an<112.5?(ey>0?'_':'-'):'\\';
-    boost=1.25}
-   const green=d[p+1]>d[p]*1.08; if(green)boost*=1.3;
-   const q=v=>Math.min(255,Math.round(Math.pow(v/255,.55)*265*boost/12)*12);
-   const colour=`rgb(${q(d[p])},${q(d[p+1])},${q(d[p+2])})`;
-   if(colour!==lastColour)out.fillStyle=lastColour=colour;
-   out.fillText(g,x*cw,y*ch);line+=g}
-  lines.push(line.trimEnd())}
-}
 
 /* ---------------- timeline (seconds) ---------------- */
 let t=0,paused=false,last=performance.now();
 function setTime(){
- const g=ss(.2,4,t), solid=ss(3.6,6.6,t), open=ss(6.2,12,t);
- U.uGrow.value=lerp(-2,6,g); U.uSolid.value=lerp(-2,6,solid);
+ const g=clamp((t-.2)/4.6,0,1), solid=ss(4.6,7.2,t), open=ss(6.2,12,t);
+ U.uGrow.value=g*1.12; U.uSolid.value=lerp(-2,6,solid);
  wires.forEach(w=>w.visible=solid<1);
  shapeRose(open);
  leaves.forEach(l=>{l.m.quaternion.copy(l.q);l.m.rotateY(Math.sin(t*1.1+l.ph)*.08);l.m.rotateX(Math.sin(t*.8+l.ph)*.04)});
@@ -322,21 +308,26 @@ function setTime(){
  for(const f of falling){const age=Math.max(0,((t-12)*f.sp+f.o)%7);f.m.visible=fa>0;
   f.m.position.set(f.x+Math.sin(t*.8+f.ph)*.35+age*.12,3.4-age*.8,f.z+Math.cos(t*.6+f.ph)*.25);
   f.m.rotation.set(t*f.sp*2+f.ph,t*.7+f.ph,t*.5);f.m.scale.setScalar(fa*ss(0,.6,age)*(1-ss(6,7,age)))}
- dustMat.opacity=ss(8,11,t)*.55;dust.rotation.y=t*.02;
- if(!manual){const close=ss(12,17,t), away=ss(21,24,t), z=close*(1-away);
-  const th=Math.sin(t*.22-.5)*.55, d=fit*lerp(1,.82,z), ty=lerp(1.6,2.3,z), hy=lerp(3.3,3.3,z)+lerp(0,.9,open)+3.2*z;
+ bloom.strength=lerp(.5,.12,solid);
+ if(!manual){const z=ss(12,17,t); // move in close and stay there
+  const a=Math.max(0,t-14), spin=.35*(a<3?a*a/6:a-1.5); // then circle the rose for ever
+  const th=Math.sin(t*.22-.5)*.55*(1-ss(14,17,t))+spin, d=fit*lerp(1,.6,z), ty=lerp(1.85,3.3,z), hy=3.3+lerp(0,.9,open)+3.2*z;
   cam.position.set(Math.sin(th)*d,hy,Math.cos(th)*d);controls.target.set(0,ty,0)}
- controls.update();
+ controls.autoRotate=manual&&!paused&&t>14;controls.autoRotateSpeed=3.3; // keeps turning after a drag
+ controls.update(1/60);
 }
 addEventListener('keydown',e=>{if(e.code==='Space'){paused=!paused;e.preventDefault()}
- if(e.key==='r'||e.key==='R'){t=0;manual=false}
- if(e.key==='c'||e.key==='C')navigator.clipboard?.writeText(lines.join('\n'));
- if(e.key==='d'||e.key==='D'){level=(level+1)%LEVELS.length;resize()}});
-renderer.setAnimationLoop(now=>{const dt=clamp((now-last)/1000,0,.05);last=now;
- if(!paused){t+=dt;if(t>24){t=0;manual=false}}
- setTime();drawAscii()});
+ if(e.key==='r'||e.key==='R'){t=0;manual=false}});
+const frame=now=>{const dt=clamp((now-last)/1000,0,.05);last=now;
+ if(!paused)t+=dt; // no auto restart: press R to replay
+ setTime();composer.render()};
 window.seek=s=>{t=s;paused=true};
-window.frame=()=>lines.join('\n');
+setTime();composer.render(); // first frame compiles the shaders, so the real start doesn't stutter
+/* inside the birthday page: load early, wait quietly, start when told */
+if(window.parent!==window){
+ addEventListener('message',e=>{if(e.data==='rose:start'){t=0;last=performance.now();renderer.setAnimationLoop(frame)}});
+ parent.postMessage('rose:ready','*');
+}else renderer.setAnimationLoop(frame);
 </script>
 </body>
 </html>

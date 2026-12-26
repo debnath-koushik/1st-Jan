@@ -3,7 +3,7 @@
 // ---------- config ----------
 const IMAGE_SRC = "rai.jpg";
 const ASCII_CHARS = "@%#*+=-:. ";
-const IMAGE_CHAR_DELAY = 15; // milliseconds per character of the ascii picture
+const IMAGE_CHAR_DELAY = 10; // milliseconds per character of the ascii picture
 
 // ---------- text ----------
 // And there's something else I wanted to say...
@@ -314,6 +314,7 @@ async function run() {
   gap(2);
 
   await typeBlock("Loading...");
+  preloadRose(); // heavy 3D setup happens during this quiet pause
   await sleep(3000);
   gap(2);
 
@@ -360,23 +361,94 @@ async function run() {
 }
 
 // The white rose scene (rose.html) fills the screen at the very end.
-// It runs in an iframe, so the music keeps playing.
-async function showRose() {
-  const wrap = document.createElement("div");
-  wrap.id = "rose";
-  const frame = document.createElement("iframe");
-  frame.src = "rose.html";
-  frame.title = "White rose";
+// It runs in an iframe, so the music keeps playing. It is loaded early and
+// stays invisible and paused until showRose() fades it in.
+let roseWrap, roseFrame, roseReady;
+
+function preloadRose() {
+  if (roseWrap) return;
+  roseWrap = document.createElement("div");
+  roseWrap.id = "rose";
+  roseFrame = document.createElement("iframe");
+  roseFrame.title = "White rose";
   const btn = document.createElement("button");
   btn.className = "replay";
   btn.textContent = "Replay";
   btn.addEventListener("click", () => location.reload());
-  wrap.append(frame, btn);
-  document.body.appendChild(wrap);
-  // document.getElementById("hint").hidden = true;
-  await sleep(50);
-  wrap.classList.add("show");
+  roseWrap.append(roseFrame, btn);
+
+  roseReady = new Promise((resolve) => {
+    window.addEventListener("message", (e) => {
+      if (e.source === roseFrame.contentWindow && e.data === "rose:ready") resolve();
+    });
+  });
+  document.body.appendChild(roseWrap);
+  roseFrame.src = "rose.html";
 }
+
+async function showRose() {
+  preloadRose();
+  // Don't wait forever if the 3D library can't be downloaded.
+  await Promise.race([roseReady, sleep(15000)]);
+
+  screen.classList.add("fade-out");
+  await sleep(1500);
+
+  roseFrame.contentWindow.postMessage("rose:start", "*");
+  roseWrap.classList.add("show");
+}
+
+// ---------- snow overlay ----------
+function startSnow() {
+  const canvas = document.getElementById("snow");
+  const ctx = canvas.getContext("2d");
+  let w = 0, h = 0, flakes = [];
+
+  const flake = (y) => ({
+    x: Math.random() * w,
+    y,
+    r: 0.8 + Math.random() * 2.2,
+    speed: 25 + Math.random() * 45, // px per second
+    sway: 10 + Math.random() * 25,
+    phase: Math.random() * Math.PI * 2,
+    alpha: 0.4 + Math.random() * 0.5,
+  });
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const count = Math.round(Math.min(200, (w * h) / 9000));
+    flakes = Array.from({ length: count }, () => flake(Math.random() * h));
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05);
+    last = now;
+    ctx.clearRect(0, 0, w, h);
+    for (const f of flakes) {
+      f.y += f.speed * dt;
+      f.phase += dt;
+      if (f.y - f.r > h) Object.assign(f, flake(-f.r));
+      const x = f.x + Math.sin(f.phase) * f.sway;
+      ctx.globalAlpha = f.alpha;
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+startSnow();
 
 // ---------- start ----------
 document.getElementById("startBtn").addEventListener("click", () => {
