@@ -3,31 +3,32 @@
 // ---------- config ----------
 const IMAGE_SRC = "rai.jpg";
 const ASCII_CHARS = "@%#*+=-:. ";
+const IMAGE_CHAR_DELAY = 15; // milliseconds per character of the ascii picture
 
 // ---------- text ----------
+// And there's something else I wanted to say...
+
+// Sorry I didn't hear the whole story from you that day. Maybe you got upset after seeing my messages, so I thought I'd ask you about it later. But, it was already too late. You had blocked me, and even though I wanted to talk to you, you weren't willing to talk to me.
+
 const MSG = `Hii, what's up!!
 
-I hope you're doing well and enjoying your everyday life ❤️
+I hope you're well and enjoying your everyday life ❤️
 
 I don't know if you'll ever see this, but there's something I wanted to share with you...
 
-I know we don't talk anymore, and maybe things aren't the same as they used to be. But back when we were talking, I made something special for your birthday. I put my heart into making this, with you in my thoughts
+I know we don't talk anymore, and maybe things aren't the same as they used to be. But back when we were talking, I made something special for your birthday. I put my heart into making this, with you in my thoughts 🥰
 
-I don't know whether you'll like it or how you'll feel when you see it, but I genuinely hope it brings a little smile to your face
+I don't know whether you'll like it or how you'll feel when you see it, but I genuinely hope it brings a little smile to your face (●'◡'●)
 
-Maybe this would have meant even more if things had turned out differently, if we were still close, if we were together
+Maybe this would have meant even more if things had turned out differently, if we were still close, if we were together...
 
-And there's something else I wanted to say...
-
-Sorry I didn't hear the whole story from you that day. Maybe you got upset after seeing my messages, so I thought I'd ask you about it later. But, it was already too late. You had blocked me, and even though I wanted to talk to you, you weren't willing to talk to me.
-
-I won't lie; I wish things had turned out differently. But it's okay. Things don't always turn out the way we imagine
-
+I won't lie, I wish things had turned out differently. But it's okay. Things don't always turn out the way we imagine
+＞︿＜
 
 
 Alright, enough of my nonsense...
 
-I just hope you like it. Take care of yourself. ❤️`;
+I just hope you like it, and Take care of yourself ❤️`;
 
 const WISH = `Not everyone around you can make you laugh when you don’t even feel like smiling
 Not everyone around you can make you feel better just by listening to you
@@ -48,7 +49,7 @@ Hope you enjoy it(－ｏ⌒)`;
 
 const FINAL_WISH = `Have a great day dear...ᵔᴥᵔ
 Many many happy returns of the day
-I wish you happiness, peace, and all the good things life has to offer.`;
+I wish you happiness, and all the good things life has to offer <3`;
 
 const HBD = [
   `0))     0))      0)       0)))))))  0)))))))  0))      0))
@@ -104,9 +105,32 @@ const TEDDY = [
 // ---------- helpers ----------
 const screen = document.getElementById("screen");
 const music = document.getElementById("music");
-let fast = false;
+// let fast = false;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, fast ? ms / 10 : ms));
+// const sleep = (ms) => new Promise((r) => setTimeout(r, fast ? ms / 10 : ms));
+
+// ---------- typing configuration ----------
+
+const TYPING_SPEED = 50; // milliseconds per character
+
+const sleep = (ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+async function typeText(target, text) {
+    const node = document.createTextNode("");
+    target.appendChild(node);
+
+    for (const ch of graphemes(text)) {
+        node.data += ch;
+        follow();
+        await sleep(TYPING_SPEED);
+    }
+}
+
+async function typeBlock(text, { cls = "", center = false } = {}) {
+    const box = make("div", `text ${center ? "center" : ""} ${cls}`);
+    await typeText(box, text);
+}
 
 function make(tag, cls, parent = screen) {
   const e = document.createElement(tag);
@@ -196,18 +220,40 @@ async function showAsciiImage(src) {
   box.style.lineHeight = `${cw / 0.45}px`;
   box.style.width = `${cw * cols}px`;
 
+  const cells = [];
   for (let y = 0; y < rows; y++) {
-    let line = "";
     for (let x = 0; x < cols; x++) {
       const i = (y * cols + x) * 4;
       const r = data[i], g = data[i + 1], b = data[i + 2];
       const brightness = 0.299 * r + 0.587 * g + 0.114 * b;
       const ch = ASCII_CHARS[Math.floor((brightness / 256) * ASCII_CHARS.length)];
-      line += ch === " " ? " " : `<span style="color:rgb(${r},${g},${b})">${ch}</span>`;
+      cells.push([ch, ch === " " ? null : `rgb(${r},${g},${b})`]);
     }
-    box.insertAdjacentHTML("beforeend", line + "\n");
+    cells.push(["\n", null]);
+  }
+  await typeArt(box, cells);
+}
+
+// Types ascii art one character at a time. `cells` holds [char, colour] pairs (colour may be null).
+// Paced by the clock rather than one timer per char, so delays below the browser's ~4ms timer floor still work.
+async function typeArt(box, cells) {
+  const start = performance.now();
+  let i = 0;
+  while (i < cells.length) {
+    const due = Math.min(cells.length, Math.floor((performance.now() - start) / IMAGE_CHAR_DELAY) + 1);
+    for (; i < due; i++) {
+      const [ch, colour] = cells[i];
+      if (colour) {
+        const span = document.createElement("span");
+        span.style.color = colour;
+        span.textContent = ch;
+        box.appendChild(span);
+      } else {
+        box.append(ch);
+      }
+    }
     follow();
-    await sleep(60);
+    await new Promise(requestAnimationFrame);
   }
 }
 
@@ -225,17 +271,33 @@ async function showEye() {
   box.style.lineHeight = `${cw / 0.45}px`;
   box.style.width = `${cw * cols}px`;
 
-  await revealLines(box, lines, 60);
+  const cells = lines.flatMap((l) => [...Array.from(l, (ch) => [ch, null]), ["\n", null]]);
+  await typeArt(box, cells);
 }
 
 // ---------- scenes ----------
+// async function teddy() {
+//   const row = make("div", "teddies");
+//   const left = make("pre", "", row);
+//   const right = make("pre", "", row);
+//   for (const [l, r] of TEDDY) {
+//     left.insertAdjacentHTML("beforeend", l + "\n");
+//     right.insertAdjacentHTML("beforeend", r + "\n");
+//     follow();
+//     await sleep(300);
+//   }
+// }
+
 async function teddy() {
   const row = make("div", "teddies");
-  const left = make("pre", "", row);
-  const right = make("pre", "", row);
+
+  const left = make("pre", "teddy-left", row);
+  const right = make("pre", "teddy-right", row);
+
   for (const [l, r] of TEDDY) {
     left.insertAdjacentHTML("beforeend", l + "\n");
     right.insertAdjacentHTML("beforeend", r + "\n");
+
     follow();
     await sleep(300);
   }
@@ -293,20 +355,37 @@ async function run() {
   await sleep(300);
   await typeBlock(FINAL_WISH, { center: true });
 
-  const btn = make("button", "replay");
+  await sleep(3000);
+  await showRose();
+}
+
+// The white rose scene (rose.html) fills the screen at the very end.
+// It runs in an iframe, so the music keeps playing.
+async function showRose() {
+  const wrap = document.createElement("div");
+  wrap.id = "rose";
+  const frame = document.createElement("iframe");
+  frame.src = "rose.html";
+  frame.title = "White rose";
+  const btn = document.createElement("button");
+  btn.className = "replay";
   btn.textContent = "Replay";
   btn.addEventListener("click", () => location.reload());
-  follow();
+  wrap.append(frame, btn);
+  document.body.appendChild(wrap);
+  // document.getElementById("hint").hidden = true;
+  await sleep(50);
+  wrap.classList.add("show");
 }
 
 // ---------- start ----------
 document.getElementById("startBtn").addEventListener("click", () => {
   document.getElementById("start").remove();
-  document.getElementById("hint").hidden = false;
+  // document.getElementById("hint").hidden = false;
 
   // Unlock audio playback now (browsers need a click); real playback starts later.
   music.play().then(() => { music.pause(); music.currentTime = 0; }).catch(() => {});
 
-  screen.addEventListener("pointerdown", () => { fast = true; });
+  // screen.addEventListener("pointerdown", () => { fast = true; });
   run();
 });

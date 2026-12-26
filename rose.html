@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code White Rose (ASCII)</title>
+<!-- One HTML file. Needs internet once, to load three.js. Drag = rotate, scroll = zoom, R = replay, Space = pause, C = copy frame as text, D = detail level -->
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0a0c0f;font-family:system-ui,'Segoe UI',sans-serif}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#hint{position:fixed;bottom:14px;width:100%;text-align:center;color:#6a6e7c;font:12px ui-monospace,Consolas,monospace;pointer-events:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<canvas id="ascii"></canvas>
+<div id="hint">drag to rotate · scroll to zoom · R replay · Space pause · C copy frame · D detail</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)), lerp=(a,b,t)=>a+(b-a)*t;
+const ss=(a,b,v)=>{const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t)};
+const rng=s=>()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296};
+const R=rng(2412);
+const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+const col=h=>new THREE.Color(h);
+
+/* ---------------- renderer ---------------- */
+const screen=document.getElementById('ascii'), out=screen.getContext('2d');
+const canvas=document.createElement('canvas'); // hidden 3D picture
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setClearColor(0x000000,0);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+const scene=new THREE.Scene();
+const cam=new THREE.PerspectiveCamera(34,1,.1,100);
+
+const hemi=new THREE.HemisphereLight(0xfff8ee,0x4a4434,.55);scene.add(hemi);
+const key=new THREE.DirectionalLight(0xfff3e2,2.5);key.position.set(-3.5,9,5);key.target.position.set(0,3,0);
+key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0004;key.shadow.normalBias=.025;key.shadow.radius=5;
+Object.assign(key.shadow.camera,{left:-3,right:3,top:4,bottom:-4,near:1,far:18});scene.add(key,key.target);
+const rim=new THREE.DirectionalLight(0xdfe6ff,.8);rim.position.set(5,4,-6);scene.add(rim);
+
+/* ---------------- the "code to life" reveal ---------------- */
+const U={uGrow:{value:0},uSolid:{value:0}};
+const VERT_H=`vec4 wp=vec4(transformed,1.);
+#ifdef USE_INSTANCING
+ wp=instanceMatrix*wp;
+#endif
+ vH=(modelMatrix*wp).y;`;
+function living(mat){ // solid surface appears from the bottom up
+ mat.onBeforeCompile=sh=>{sh.uniforms.uSolid=U.uSolid;
+  sh.vertexShader='varying float vH;\n'+sh.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n'+VERT_H);
+  sh.fragmentShader='uniform float uSolid; varying float vH;\n'+sh.fragmentShader
+   .replace('void main() {','void main() {\n if(vH>uSolid) discard;')
+   .replace('#include <opaque_fragment>','outgoingLight+=vec3(.25,1.,.4)*smoothstep(.25,0.,uSolid-vH)*.5;\n#include <opaque_fragment>')};
+ return mat}
+const wireMat=new THREE.ShaderMaterial({uniforms:U,wireframe:true,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+ vertexShader:`varying float vH; void main(){ vec3 transformed=position; vec4 p=vec4(position,1.);
+ #ifdef USE_INSTANCING
+  p=instanceMatrix*p;
+ #endif
+ ${VERT_H} gl_Position=projectionMatrix*modelViewMatrix*p; }`,
+ fragmentShader:`uniform float uGrow; uniform float uSolid; varying float vH; void main(){
+ if(vH>uGrow||vH<uSolid) discard; float f=smoothstep(.35,0.,uGrow-vH);
+ gl_FragColor=vec4(vec3(.12,.55,.22)*(.6+f),.55+.4*f); }`});
+const wires=[];
+const plant=new THREE.Group();scene.add(plant);
+function add(geo,mat,parent=plant){const m=new THREE.Mesh(geo,mat);m.castShadow=m.receiveShadow=true;parent.add(m);
+ const w=new THREE.Mesh(geo,wireMat);m.add(w);wires.push(w);return m}
+const std=o=>living(new THREE.MeshStandardMaterial({side:THREE.DoubleSide,roughness:.7,...o}));
+
+/* parametric surface helper */
+function surface(nu,nv){const g=new THREE.PlaneGeometry(1,1,nu,nv);
+ g.userData.set=f=>{const p=g.attributes.position;for(let j=0;j<=nv;j++)for(let i=0;i<=nu;i++){const q=f(i/nu*2-1,j/nv);p.setXYZ(j*(nu+1)+i,q.x,q.y,q.z)}
+  p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere()};return g}
+
+/* ---------------- stem, thorns ---------------- */
+const stemCurve=new THREE.CatmullRomCurve3([V(.12,-1.6,0),V(-.04,.1,.03),V(.05,1.6,-.02),V(0,3.05,0)]);
+/* bark skin: fine lengthwise fibres, pale pores, a blush of red-brown */
+function stemSkin(bump){const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d'),r=rng(31);
+ x.fillStyle=bump?'#808080':'#557a36';x.fillRect(0,0,512,512);
+ if(!bump)for(let i=0;i<60;i++){const px=r()*512,py=r()*512,g=x.createRadialGradient(px,py,0,px,py,50);
+  g.addColorStop(0,r()<.5?'rgba(125,70,45,.28)':'rgba(150,175,80,.22)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(px-50,py-50,100,100)}
+ for(let i=0;i<900;i++){x.fillStyle=r()<.5?'rgba(215,225,160,.22)':'rgba(20,35,10,.25)';x.fillRect(r()*512,r()*512,20+r()*90,1+r()*2)} // u runs along the stem
+ const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(5,1);if(!bump)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t}
+const stemMat=std({map:stemSkin(false),bumpMap:stemSkin(true),bumpScale:1.5,roughness:.48});
+add(new THREE.TubeGeometry(stemCurve,160,.072,20),stemMat);
+/* curved rose thorns: broad flat base, hooked downward, green turning red-brown at the tip */
+function thornGeo(){const g=new THREE.ConeGeometry(.045,.17,12,10);g.translate(0,.085,0);
+ const p=g.attributes.position,C=[],a=col('#6d8a3c'),b=col('#9a4a2e'),c=new THREE.Color();
+ for(let i=0;i<p.count;i++){const h=clamp(p.getY(i)/.17,0,1),flare=1+.7*Math.pow(1-h,3);
+  p.setXYZ(i,p.getX(i)*flare*.6,p.getY(i)-h*h*.075,p.getZ(i)*flare*1.15); // local +y points out, +x points up
+  p.setX(i,p.getX(i)-h*h*.06);c.copy(a).lerp(b,ss(.1,.8,h));C.push(c.r,c.g,c.b)}
+ g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();return g}
+const thorn=thornGeo(),thornMat=std({vertexColors:true,roughness:.4});
+for(const [u,a,k] of [[.12,2.6,1],[.2,.4,1.15],[.29,4.4,.7],[.43,3.4,.9],[.48,.2,.65],[.62,5,1],[.79,.9,.75]]){
+ const m=add(thorn,thornMat),out=V(Math.cos(a),0,Math.sin(a)),up=stemCurve.getTangentAt(u);
+ m.position.copy(stemCurve.getPointAt(u)).addScaledVector(out,.055);m.scale.setScalar(k*1.4);
+ const x=up.clone().addScaledVector(out,-up.dot(out)).normalize();
+ m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,out,x.clone().cross(out)))}
+
+/* ---------------- leaves ---------------- */
+function leafSkin(bump,seed){const c=document.createElement('canvas');c.width=512;c.height=1024;const x=c.getContext('2d'),r=rng(seed);
+ if(bump)x.fillStyle='#808080';else{const g=x.createLinearGradient(0,0,512,0);
+  g.addColorStop(0,'#2f5a2c');g.addColorStop(.5,'#4c7c3c');g.addColorStop(1,'#2b5229');x.fillStyle=g}
+ x.fillRect(0,0,512,1024);
+ for(let i=0;i<5000;i++){x.fillStyle=r()<.5?(bump?'rgba(255,255,255,.14)':'rgba(130,175,80,.10)'):(bump?'rgba(0,0,0,.14)':'rgba(8,30,10,.13)');
+  x.beginPath();x.arc(r()*512,r()*1024,2+r()*6,0,7);x.fill()} // cell texture
+ const ink=a=>bump?`rgba(235,235,235,${a})`:`rgba(176,206,126,${a*.8})`;
+ const path=(pts,w,a)=>{x.strokeStyle=ink(a);x.lineWidth=w;x.lineCap='round';x.beginPath();x.moveTo(...pts[0]);x.quadraticCurveTo(...pts[1],...pts[2]);x.stroke()};
+ path([[256,0],[258,500],[256,1010]],11,.85); // canvas top = leaf base
+ for(let i=0;i<8;i++)for(const d of[-1,1]){const y=50+i*108+r()*28,ex=256+d*(225-i*9),ey=y+170-i*4;
+  path([[256,y],[256+d*130,y+55],[ex,ey]],5-i*.3,.7);
+  for(let j=1;j<5;j++){const t=j/5,px=256+d*(ex*d-256*d)*t,py=y+(ey-y)*t*.8;
+   path([[px,py],[px+d*10,py+50],[px+d*(20+r()*35),py+75+r()*20]],1.6,.4);
+   path([[px,py],[px+d*35,py+5],[px+d*(55+r()*25),py-8]],1.4,.35)}}
+ if(!bump){x.strokeStyle='rgba(120,75,40,.55)';x.lineWidth=14;x.strokeRect(0,-20,512,1060)} // reddish rim
+ const t=new THREE.CanvasTexture(c);if(!bump)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t}
+const leafMats=[11,23,47].map((seed,i)=>{const map=leafSkin(false,seed);
+ return std({map,bumpMap:leafSkin(true,seed),bumpScale:4,roughness:.42+i*.06,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.07,color:[0xffffff,0xe8f2d8,0xd6e6cc][i]})});
+const leaves=[];
+function leaflet(len,wid){const g=surface(28,80),ph=R()*6;
+ g.userData.set((u,v)=>{const au=Math.abs(u),t=(v*17)%1;
+  const tooth=1+Math.pow(au,6)*(.13*t-.075)*ss(.06,.2,v)*(1-ss(.93,1,v)); // forward-pointing teeth
+  const w=wid*Math.pow(Math.sin(Math.PI*Math.pow(v,.8)*.985+.015),.85)*(1-.25*ss(.8,1,v))*tooth;
+  const vein=Math.sin((v*8-au*2.2)*6.283);
+  const z=w*(.32*au-.1*au*au*au) - len*(.2*v*v+.08*Math.pow(v,6)) + vein*au*(1-au*.5)*w*.035 + Math.sin(v*9+ph)*au*au*w*.07;
+  return V(u*w+Math.sin(v*3)*len*.02, v*len, z)});
+ return g}
+function compound(u,angle,size,rise){
+ const at0=stemCurve.getPointAt(u),grp=new THREE.Group();grp.position.copy(at0);plant.add(grp);
+ add(new THREE.SphereGeometry(.071,16,12),stemMat,grp).scale.set(1.04,2,1.04); // gentle node
+ const out=V(Math.cos(angle),0,Math.sin(angle));
+ const c=new THREE.CatmullRomCurve3([V(0,0,0),out.clone().multiplyScalar(.45*size).setY(rise*.45*size),out.clone().multiplyScalar(1.05*size).setY(rise*.58*size)]);
+ add(new THREE.TubeGeometry(c,32,.02,10),stemMat,grp);
+ const side=V(-out.z,0,out.x);
+ for(const [at,sd,len] of [[1,0,.74],[.74,1,.55],[.74,-1,.55],[.42,1,.4],[.42,-1,.4]]){
+  const along=out.clone().addScaledVector(side,sd*1.5).setY(rise*.12-(sd?0:.1)).normalize();
+  const root=c.getPointAt(at),base=root.clone().addScaledVector(along,sd?.07*size:0);
+  if(sd)add(new THREE.TubeGeometry(new THREE.LineCurve3(root,base),2,.011,6),stemMat,grp);
+  const m=add(leaflet(len*size,len*size*.33),leafMats[R()*3|0],grp);m.position.copy(base);
+  const nrm=V((R()-.5)*.4,.55+(R()-.5)*.3,.85);nrm.addScaledVector(along,-along.dot(nrm)).normalize(); // faces up and toward viewer
+  m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along.clone().cross(nrm),along,nrm));
+  leaves.push({m,q:m.quaternion.clone(),ph:R()*6})}
+}
+compound(.36,.25,1.15,.45);
+compound(.54,2.95,1.2,.55);
+compound(.71,-.5,.98,.6);
+
+/* ---------------- sepals ---------------- */
+const HEAD=V(0,3.02,0);
+const head=new THREE.Group();head.position.copy(HEAD);head.scale.setScalar(1.18);plant.add(head);
+add(new THREE.SphereGeometry(.2,24,16),stemMat,head).scale.set(1,.85,1);
+const sepalMat=std({map:leafMats[0].map,bumpMap:leafMats[0].bumpMap,bumpScale:3,color:0xe4f0c8,roughness:.55});
+const sepals=[...Array(5)].map((_,i)=>({g:surface(14,48),a:i/5*6.283+.3}));
+sepals.forEach(s=>add(s.g,sepalMat,head));
+function shapeSepals(o){for(const s of sepals)s.g.userData.set((u,v)=>{
+ const w=.16*Math.pow(1-v,.8)*(.6+Math.sin(v*3.1)*.7)*(1+Math.pow(Math.abs(u),5)*.5*((v*6+s.a)%1-.5))+.006*(1-v);
+ const r=lerp(.14+Math.sin(v*2.4)*.42, .14+v*.95, o), y=lerp(v*.85, Math.sin(v*2.6)*.22-v*v*.55, o);
+ const a=s.a+u*w/Math.max(r,.15);
+ return V(Math.cos(a)*r, y+Math.abs(u)*w*.45+.025*Math.sin(v*7+s.a)*v, Math.sin(a)*r)})}
+
+/* ---------------- rose petals ---------------- */
+const NPET=34;
+/* petal skin painted in code: branching veins, fine grain, soft streaks (canvas top = petal base) */
+function petalSkin(bump){const c=document.createElement('canvas');c.width=c.height=1024;const x=c.getContext('2d'),r=rng(77);
+ x.fillStyle=bump?'#808080':'#ffffff';x.fillRect(0,0,1024,1024);x.lineCap='round';
+ const vein=(px,py,a,len,w,depth)=>{for(let i=0;i<9;i++){const nx=px+Math.sin(a)*len/9,ny=py+Math.cos(a)*len/9;
+   x.strokeStyle=bump?`rgba(35,35,35,${.6-i*.04})`:`rgba(150,132,88,${.6-i*.045})`;x.lineWidth=w*1.25*(1-i/11);
+   x.beginPath();x.moveTo(px,py);x.lineTo(nx,ny);x.stroke();px=nx;py=ny;a+=(r()-.5)*.09+(px-512)*.00009;
+   if(depth&&i>1&&i<7&&r()<.45)vein(px,py,a+(r()<.5?-1:1)*(.18+r()*.22),len*(1-i/10)*.7,w*.55,depth-1)}};
+ for(let i=0;i<17;i++){const k=i/16*2-1;vein(512+k*120,0,k*.62,720+r()*240,6,2)}
+ for(let i=0;i<900;i++){const px=r()*1024,py=r()*1024,light=r()<.5;
+  x.fillStyle=light?'rgba(255,255,255,.18)':(bump?'rgba(60,60,60,.07)':'rgba(170,155,115,.05)');
+  x.beginPath();x.ellipse(px,py,1+r()*1.5,14+r()*34,(px-512)*-.0008,0,7);x.fill()}
+ const t=new THREE.CanvasTexture(c);if(!bump)t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t}
+const skin=petalSkin(false);
+const petalMat=std({vertexColors:true,map:skin,bumpMap:petalSkin(true),bumpScale:1.6,roughness:.55,emissive:0x5a5444,emissiveMap:skin,emissiveIntensity:.08});
+const petals=[...Array(NPET)].map((_,i)=>{
+ const k=i/(NPET-1); // 0 = heart, 1 = outer
+ const g=surface(48,40);
+ const C=new Float32Array(g.attributes.position.count*3);
+ let n=0;const heart=col('#efd58f'),ivory=col('#fbf8ee'),base=col('#d9dca6'),c=new THREE.Color();
+ for(let j=0;j<=40;j++)for(let x=0;x<=48;x++){const v=j/40,u=x/24-1;
+  c.copy(heart).lerp(ivory,ss(0,.7,k)).lerp(ivory,ss(.55,1,v)*.7);
+  if(k>.75)c.lerp(base,(1-ss(0,.5,v))*.8);
+  c.multiplyScalar(lerp(.56,1,ss(.1,.95,v))*(i%2?.95:1.02));
+  c.multiplyScalar(1+.07*ss(.86,1,v)+.035*ss(.75,1,Math.abs(u))-.025*(1-Math.abs(u))*Math.sin(v*3.1)); // pale lip, soft centre shade // soft shade deep inside
+  C.set([c.r,c.g,c.b],n);n+=3}
+ g.setAttribute('color',new THREE.BufferAttribute(C,3));
+ add(g,petalMat,head);
+ return {g,k,a:i*2.39996,jit:R()}});
+
+function petalPoint(p,open,u,v){
+ const k=p.k, j=p.jit;
+ const rad=lerp(0,.66,Math.pow(k,1.1)), hgt=lerp(1.16,1.08,k)+j*.07-ss(.85,1,k)*.14;
+ const span=lerp(2.5,1.05,Math.pow(k,.35));
+ const w=Math.pow(Math.sin(Math.min(1,v*1.15+.04)*1.5708),.55)*(1-.16*ss(.82,1,v));
+ const a=p.a+u*span*w;
+ const edge=1-.2*Math.pow(Math.abs(u),2.6)+.018*Math.sin(u*5+j*20)*k;
+ // open shape: a cup whose outer petals lean out and roll back at the rim
+ const lean=ss(.62,1,k);
+ let r=lerp(.028,.08,ss(0,.45,k))*ss(0,.3,v)+rad*Math.pow(Math.sin(v*1.5708),lerp(.75,.95,k));
+ let y=hgt*lerp(Math.pow(v,1.05),Math.pow(v,1.4),lean)*edge;
+ const roll=ss(.68,1,v)*(.015+.15*lean)*(1+.7*u*u);
+ r+=roll; y-=roll*.6*lean+lean*v*.12;
+ r*=1+lerp(.6,.075,ss(0,.55,k))*u; // inner petals coil into a spiral, outer ones tuck under
+ const core=1-ss(0,.4,k);
+ r-=core*.035*ss(.65,1,v); y+=core*(.05*u+.04*Math.sin(j*40))*v; // tips fold over the middle
+ // closed shape: a tight pointed bud
+ const br=lerp(.008,.05,ss(0,.4,k))+(.18+.3*k)*Math.sin(v*lerp(3.1,2.55,ss(0,.5,k)))*(1+.03*u), by=(1.15-.3*k)*v*edge;
+ const o=clamp(open*1.5-k*0.0-(1-k)*.5*(1-open),0,1);
+ r=lerp(br,r,o); y=lerp(by,y,o);
+ // detail: notched tip, ruffled rim, centre crease and lengthwise ribs
+ const rim=ss(.66,1,v)*(.25+.75*k)*o;
+ y+=rim*(.022*Math.sin(u*9+j*31)+.011*Math.sin(u*23+j*57)) - .06*Math.exp(-u*u*45)*ss(.8,1,v)*ss(.3,.9,k);
+ r+=rim*.02*Math.sin(u*13+j*11) - .018*Math.exp(-u*u*60)*Math.sin(v*3.14) + .0045*Math.sin(u*21+j*9)*Math.sin(v*3.14);
+ r=Math.max(r,.004);
+ return V(Math.cos(a)*r, y+.05, Math.sin(a)*r)}
+add(new THREE.SphereGeometry(.085,20,14),std({color:0xe6d5a0,emissive:0x4a4430}),head).position.y=.5; // solid heart, no see-through
+head.children.at(-1).scale.set(1,2.4,1);
+let lastOpen=-1;
+function shapeRose(open){ if(Math.abs(open-lastOpen)<.001)return; lastOpen=open;
+ for(const p of petals){const o=ss(0,1,clamp(open*1.45-(1-p.k)*.45,0,1)); // outer petals open first
+  p.g.userData.set((u,v)=>petalPoint(p,o,u,v))}
+ shapeSepals(ss(0,.5,open))}
+
+/* ---------------- drifting petals + fireflies of light ---------------- */
+const fallMat=new THREE.MeshStandardMaterial({color:0xf8f4e8,emissive:0x3a372e,side:THREE.DoubleSide,roughness:.7});
+const fallGeo=surface(8,10);fallGeo.userData.set((u,v)=>{const w=.13*Math.pow(Math.sin(v*2.6+.15),.7);return V(u*w,v*.24-.12,(u*u)*.06+v*v*.04)});
+const falling=[...Array(14)].map(()=>{const m=new THREE.Mesh(fallGeo,fallMat);scene.add(m);
+ return {m,x:(R()-.5)*4,z:(R()-.5)*2.5,o:R()*7,sp:.3+R()*.3,ph:R()*6}});
+const dustGeo=new THREE.BufferGeometry().setFromPoints([...Array(260)].map(()=>V((R()-.5)*9,R()*8-1.5,(R()-.5)*7-1)));
+const dustMat=new THREE.PointsMaterial({color:0xfff2d0,size:.025,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
+const dust=new THREE.Points(dustGeo,dustMat);scene.add(dust);
+
+/* ---------------- ascii screen ---------------- */
+const RAMP=" .'`,:-~=+*icoahkbdwmO0#%8&@";
+const small=document.createElement('canvas'), sx=small.getContext('2d',{willReadFrequently:true});
+const controls=new OrbitControls(cam,screen);controls.enableDamping=true;controls.enablePan=false;
+controls.minDistance=3;controls.maxDistance=26;
+let manual=false;controls.addEventListener('start',()=>manual=true);
+
+/* second picture: every petal, leaf and thorn in its own flat id colour, to find outlines */
+const idRT=new THREE.WebGLRenderTarget(1,1);
+const solids=[];plant.traverse(o=>{if(o.isMesh&&o.material!==wireMat)solids.push(o)});
+falling.forEach(f=>solids.push(f.m));
+const idMats=solids.map((m,i)=>new THREE.ShaderMaterial({side:THREE.DoubleSide,
+ uniforms:{uSolid:m.parent===scene?{value:99}:U.uSolid,id:{value:(i+1)/255}},
+ vertexShader:'varying float vH; void main(){vH=(modelMatrix*vec4(position,1.)).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'uniform float uSolid,id; varying float vH; void main(){if(vH>uSolid)discard;gl_FragColor=vec4(id,0.,0.,1.);}'}));
+let idBuf;
+function renderIds(){
+ const keep=solids.map(m=>m.material), vis=wires.map(w=>w.visible);
+ solids.forEach((m,i)=>m.material=idMats[i]);wires.forEach(w=>w.visible=false);dust.visible=false;
+ renderer.setRenderTarget(idRT);renderer.clear();renderer.render(scene,cam);
+ renderer.readRenderTargetPixels(idRT,0,0,cols,rows,idBuf);renderer.setRenderTarget(null);
+ solids.forEach((m,i)=>m.material=keep[i]);wires.forEach((w,i)=>w.visible=vis[i]);dust.visible=true}
+
+const LEVELS=[9,7,5.5]; // character height in px: normal, fine, extra fine
+let level=1,fit=11,cols=0,rows=0,cw=4,ch=7,lines=[];
+function resize(){const W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
+ ch=LEVELS[level]; cw=ch*.6; cols=Math.ceil(W/cw); rows=Math.ceil(H/ch);
+ screen.width=W*dpr;screen.height=H*dpr;out.setTransform(dpr,0,0,dpr,0,0);
+ cam.aspect=cols*cw/(rows*ch);cam.updateProjectionMatrix();renderer.setSize(cols*4,rows*4,false);
+ small.width=cols;small.height=rows;idRT.setSize(cols,rows);idBuf=new Uint8Array(cols*rows*4);
+ const tn=Math.tan(17*Math.PI/180);fit=Math.max(3.4/tn,2.2/(tn*cam.aspect))*1.4} // fits phone and desktop
+addEventListener('resize',resize);resize();
+
+function drawAscii(){
+ renderer.render(scene,cam);
+ sx.clearRect(0,0,cols,rows);sx.imageSmoothingQuality='high';sx.drawImage(canvas,0,0,cols,rows);
+ const d=sx.getImageData(0,0,cols,rows).data;
+ renderIds();
+ const id=(x,y)=>x<0||y<0||x>=cols||y>=rows?0:idBuf[((rows-1-y)*cols+x)*4];
+ const L=new Float32Array(cols*rows);
+ for(let i=0;i<L.length;i++)L[i]=(.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2])/255*(d[i*4+3]/255);
+
+ out.fillStyle='#0a0c0f';out.fillRect(0,0,screen.clientWidth,screen.clientHeight);
+ out.font=`bold ${ch}px ui-monospace,Consolas,Menlo,monospace`;out.textBaseline='top';
+ let lastColour='';lines=[];
+ for(let y=0;y<rows;y++){let line='';
+  for(let x=0;x<cols;x++){const i=y*cols+x,p=i*4,a=d[p+3]/255,me=id(x,y);
+   if(a<.08){line+=' ';continue}
+   // shading: brightness plus local contrast, so veins and folds show
+   let sum=0,n=0;
+   for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const u=x+dx,w=y+dy;
+    if(u>=0&&w>=0&&u<cols&&w<rows&&id(u,w)===me){sum+=L[w*cols+u];n++}}
+   const tone=clamp(Math.pow(L[i],.85)+(n?(L[i]-sum/n)*2.2:0),0,1);
+   let g=RAMP[Math.round(lerp(4,RAMP.length-1,tone))], boost=1;
+   // outline: this cell lies in front of a neighbouring part
+   let ex=0,ey=0,edge=false;
+   if(me)for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const o=id(x+dx,y+dy);
+    if(o<me){ex+=dx*cw;ey+=dy*ch;if(!dx||!dy)edge=true}}
+   if(edge&&(ex||ey)){
+    const an=(Math.atan2(ey,ex)*180/Math.PI+180)%180; // direction pointing outwards
+    g=an<22.5||an>=157.5?'|':an<67.5?'/':an<112.5?(ey>0?'_':'-'):'\\';
+    boost=1.25}
+   const green=d[p+1]>d[p]*1.08; if(green)boost*=1.3;
+   const q=v=>Math.min(255,Math.round(Math.pow(v/255,.55)*265*boost/12)*12);
+   const colour=`rgb(${q(d[p])},${q(d[p+1])},${q(d[p+2])})`;
+   if(colour!==lastColour)out.fillStyle=lastColour=colour;
+   out.fillText(g,x*cw,y*ch);line+=g}
+  lines.push(line.trimEnd())}
+}
+
+/* ---------------- timeline (seconds) ---------------- */
+let t=0,paused=false,last=performance.now();
+function setTime(){
+ const g=ss(.2,4,t), solid=ss(3.6,6.6,t), open=ss(6.2,12,t);
+ U.uGrow.value=lerp(-2,6,g); U.uSolid.value=lerp(-2,6,solid);
+ wires.forEach(w=>w.visible=solid<1);
+ shapeRose(open);
+ leaves.forEach(l=>{l.m.quaternion.copy(l.q);l.m.rotateY(Math.sin(t*1.1+l.ph)*.08);l.m.rotateX(Math.sin(t*.8+l.ph)*.04)});
+ plant.rotation.z=Math.sin(t*.55)*.012;
+ const fa=ss(12,13.5,t);
+ for(const f of falling){const age=Math.max(0,((t-12)*f.sp+f.o)%7);f.m.visible=fa>0;
+  f.m.position.set(f.x+Math.sin(t*.8+f.ph)*.35+age*.12,3.4-age*.8,f.z+Math.cos(t*.6+f.ph)*.25);
+  f.m.rotation.set(t*f.sp*2+f.ph,t*.7+f.ph,t*.5);f.m.scale.setScalar(fa*ss(0,.6,age)*(1-ss(6,7,age)))}
+ dustMat.opacity=ss(8,11,t)*.55;dust.rotation.y=t*.02;
+ if(!manual){const close=ss(12,17,t), away=ss(21,24,t), z=close*(1-away);
+  const th=Math.sin(t*.22-.5)*.55, d=fit*lerp(1,.82,z), ty=lerp(1.6,2.3,z), hy=lerp(3.3,3.3,z)+lerp(0,.9,open)+3.2*z;
+  cam.position.set(Math.sin(th)*d,hy,Math.cos(th)*d);controls.target.set(0,ty,0)}
+ controls.update();
+}
+addEventListener('keydown',e=>{if(e.code==='Space'){paused=!paused;e.preventDefault()}
+ if(e.key==='r'||e.key==='R'){t=0;manual=false}
+ if(e.key==='c'||e.key==='C')navigator.clipboard?.writeText(lines.join('\n'));
+ if(e.key==='d'||e.key==='D'){level=(level+1)%LEVELS.length;resize()}});
+renderer.setAnimationLoop(now=>{const dt=clamp((now-last)/1000,0,.05);last=now;
+ if(!paused){t+=dt;if(t>24){t=0;manual=false}}
+ setTime();drawAscii()});
+window.seek=s=>{t=s;paused=true};
+window.frame=()=>lines.join('\n');
+</script>
+</body>
+</html>
