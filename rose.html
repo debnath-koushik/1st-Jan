@@ -4,11 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Code White Rose</title>
-<!-- One HTML file. Needs internet once, to load three.js. Drag = rotate, scroll = zoom, R = replay, Space = pause -->
+<!-- One HTML file. Needs internet once, to load three.js. After the words fade, drag = rotate, scroll = zoom, R = replay, Space = pause -->
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#0a0c0f;font-family:system-ui,'Segoe UI',sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;background:#22242a;font-family:system-ui,'Segoe UI',sans-serif}
 canvas{display:block}
-#hint{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));left:0;right:0;padding:0 12px;text-align:center;color:#6a6e7c;font:12px ui-monospace,Consolas,monospace;pointer-events:none}
+#hint{position:fixed;bottom:max(14px,env(safe-area-inset-bottom));left:0;right:0;padding:0 12px;text-align:center;color:#6a6e7c;font:12px ui-monospace,Consolas,monospace;pointer-events:none;opacity:0;transition:opacity .6s ease}
+#hint.show{opacity:1}
 #hint .touch{display:none}
 @media (hover:none) and (pointer:coarse){#hint .mouse{display:none}#hint .touch{display:inline}}
 canvas{touch-action:none}
@@ -51,7 +52,7 @@ const scene=new THREE.Scene();
 const cam=new THREE.PerspectiveCamera(34,1,.1,100);
 
 /* plain backdrop */
-scene.background=col('#0d0f13');
+scene.background=col('#22242a');
 
 const hemi=new THREE.HemisphereLight(0xfff8ee,0x77705c,1.05);scene.add(hemi);
 const key=new THREE.DirectionalLight(0xfff3e2,2.0);key.position.set(-3.5,9,5);key.target.position.set(0,3,0);
@@ -296,8 +297,9 @@ composer.addPass(new RenderPass(scene,cam));
 const bloom=new UnrealBloomPass(new THREE.Vector2(1,1),.2,.4,.92);composer.addPass(bloom);
 composer.addPass(new OutputPass());
 const controls=new OrbitControls(cam,canvas);controls.enableDamping=true;controls.enablePan=false;
-controls.minDistance=3;controls.maxDistance=26;
-let manual=false;controls.addEventListener('start',()=>manual=true);
+controls.minDistance=3;controls.maxDistance=26;controls.enabled=false; // locked until the words are gone
+let manual=false;controls.addEventListener('start',()=>{if(controls.enabled)manual=true});
+const hint=document.getElementById('hint');
 let fit=11;
 function resize(){const W=innerWidth,H=innerHeight;cam.aspect=W/H;cam.updateProjectionMatrix();renderer.setSize(W,H);composer.setSize(W,H);
  const tn=Math.tan(17*Math.PI/180);fit=Math.max(3.4/tn,2.2/(tn*cam.aspect))} // fits phone and desktop
@@ -347,9 +349,12 @@ function drawWords(){
   const X=p.x+p.vx*l+12*l*l+Math.sin(l*2.5+p.ph)*10*l, Y=p.y+p.vy*l-8*l*l, s=p.s*(1-k*.5);
   wx.globalAlpha=(1-k)*(1-k)*.9;wx.fillRect(X,Y,s,s)}
  wx.globalAlpha=1}
+function textGone(){ // letters and dust have both finished leaving
+ if(!wBox||t<W_OUT+SWEEP)return false;
+ const a=t-W_OUT;return dust.every(p=>a>=p.delay+p.life)}
 
 /* ---------------- timeline (seconds) ---------------- */
-let t=0,paused=false,last=performance.now();
+let t=0,paused=false,last=performance.now(),interactiveSent=null;
 function setTime(){
  const g=clamp((t-.2)/4.6,0,1), solid=ss(4.6,7.2,t), open=ss(6.2,12,t);
  U.uGrow.value=g*1.12; U.uSolid.value=lerp(-2,6,solid);
@@ -366,12 +371,17 @@ function setTime(){
   const a=Math.max(0,t-14), spin=.35*(a<3?a*a/6:a-1.5); // then circle the rose for ever
   const th=Math.sin(t*.22-.5)*.55*(1-ss(14,17,t))+spin, d=fit*lerp(1,.6,z), ty=lerp(1.85,3.3,z), hy=3.3+lerp(0,.9,open)+3.2*z;
   cam.position.set(Math.sin(th)*d,hy,Math.cos(th)*d);controls.target.set(0,ty,0)}
- controls.autoRotate=manual&&!paused&&t>14;controls.autoRotateSpeed=3.3; // keeps turning after a drag
+ const ready=textGone();
+ controls.enabled=ready;hint.classList.toggle('show',ready);
+ if(window.parent!==window&&ready!==interactiveSent){interactiveSent=ready;parent.postMessage(ready?'rose:interactive':'rose:locked','*')}
+ controls.autoRotate=ready&&manual&&!paused&&t>14;controls.autoRotateSpeed=3.3; // keeps turning after a drag
  controls.update(1/60);
  drawWords();
 }
-addEventListener('keydown',e=>{if(e.code==='Space'){paused=!paused;e.preventDefault()}
- if(e.key==='r'||e.key==='R'){t=0;manual=false}});
+addEventListener('keydown',e=>{
+ if(!textGone())return; // pause and replay wait until the words are gone
+ if(e.code==='Space'){paused=!paused;e.preventDefault()}
+ if(e.key==='r'||e.key==='R'){t=0;manual=false;paused=false;interactiveSent=null}});
 const frame=now=>{const dt=clamp((now-last)/1000,0,.05);last=now;
  if(!paused)t+=dt; // no auto restart: press R to replay
  setTime();composer.render()};
@@ -379,7 +389,7 @@ window.seek=s=>{t=s;paused=true};
 setTime();composer.render(); // first frame compiles the shaders, so the real start doesn't stutter
 /* inside the birthday page: load early, wait quietly, start when told */
 if(window.parent!==window){
- addEventListener('message',e=>{if(e.data==='rose:start'){t=0;last=performance.now();renderer.setAnimationLoop(frame)}});
+ addEventListener('message',e=>{if(e.data==='rose:start'){t=0;manual=false;paused=false;interactiveSent=null;last=performance.now();renderer.setAnimationLoop(frame)}});
  parent.postMessage('rose:ready','*');
 }else renderer.setAnimationLoop(frame);
 </script>

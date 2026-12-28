@@ -45,7 +45,7 @@ Because you are already the most precious and beautiful gift
 So how could I ever give you… you?`;
 
 const CAKE_TEXT = `Wait for the cake and candles <(￣︶￣)>
-Hope you enjoy it(－ｏ⌒)`;
+Hope you enjoy it (－ｏ⌒)`;
 
 const FINAL_WISH = `Have a great day dear...ᵔᴥᵔ
 Many many happy returns of the day! ❤️
@@ -97,8 +97,8 @@ const TEDDY = [
    '<span class="r">( )_( )</span>'],
   ['<span class="r">(<span class="w">  •_• </span>)</span>',
    '<span class="r">( <span class="w">•_•  </span>)</span>'],
-  ['<span class="r">(")___(")</span>',
-   '<span class="r">(")___(")</span>'],
+  ['<span class="r">(<span class="w">"</span>)___(<span class="w">"</span>)</span>',
+   '<span class="r">(<span class="w">"</span>)___(<span class="w">"</span>)</span>'],
   ['<span class="r">(<span class="w">O</span>)___(<span class="w">O</span>)</span>',
    '<span class="r">(<span class="w">O</span>)___(<span class="w">O</span>)</span>'],
 ];
@@ -352,7 +352,7 @@ async function run() {
   await showAsciiImage(IMAGE_SRC);
   gap(3);
 
-  await typeBlock(WISH, { center: true, cls: "r hand-font" });
+  await typeBlock(WISH, { center: true, cls: "r hand-font", delay: 80 });
   await sleep(2000);
   gap(2);
 
@@ -363,16 +363,16 @@ async function run() {
   const hbdCols = widestLine(HBD.flatMap((b) => b.split("\n")));
   for (const block of HBD) {
     const pre = artBlock("art y", hbdCols);
-    await revealLines(pre, block.split("\n"), 120);
+    await revealLines(pre, block.split("\n"), 300);
     gap(1);
   }
   await sleep(1000);
   gap(2);
 
-  await typeBlock(WISH2, { center: true, cls: "r hand-font" });
+  await typeBlock(WISH2, { center: true, cls: "r hand-font", delay: 80 });
   gap(2);
 
-  await typeBlock(CAKE_TEXT, { center: true, cls: "r hand-font" });
+  await typeBlock(CAKE_TEXT, { center: true, cls: "r hand-font", delay: 80 });
   await sleep(2000);
   gap(2);
 
@@ -409,7 +409,10 @@ function preloadRose() {
 
   roseReady = new Promise((resolve) => {
     window.addEventListener("message", (e) => {
-      if (e.source === roseFrame.contentWindow && e.data === "rose:ready") resolve();
+      if (e.source !== roseFrame.contentWindow) return;
+      if (e.data === "rose:ready") resolve();
+      if (e.data === "rose:interactive") roseWrap.classList.add("interactive");
+      if (e.data === "rose:locked") roseWrap.classList.remove("interactive");
     });
   });
   document.body.appendChild(roseWrap);
@@ -428,21 +431,97 @@ async function showRose() {
   roseWrap.classList.add("show");
 }
 
-// ---------- snow overlay ----------
-function startSnow() {
-  const canvas = document.getElementById("snow");
+// ---------- white rose petal overlay ----------
+function startPetals() {
+  const canvas = document.getElementById("petals");
   const ctx = canvas.getContext("2d");
-  let w = 0, h = 0, flakes = [];
+  let w = 0, h = 0, petals = [];
 
-  const flake = (y) => ({
+  const petal = (y) => ({
     x: Math.random() * w,
     y,
-    r: 0.8 + Math.random() * 2.2,
-    speed: 25 + Math.random() * 45, // px per second
-    sway: 10 + Math.random() * 25,
+    size: (14 + Math.random() * 16) * 0.4 * 0.7,
+    speed: 22 + Math.random() * 32, // px per second
+    sway: 22 + Math.random() * 40,
     phase: Math.random() * Math.PI * 2,
-    alpha: 0.4 + Math.random() * 0.5,
+    rot: Math.random() * Math.PI * 2,
+    spin: (Math.random() - 0.5) * 1.4,
+    flip: Math.random() * Math.PI * 2,
+    flipSpeed: 0.9 + Math.random() * 1.6,
+    alpha: 0.7 + Math.random() * 0.28,
+    tint: 0.94 + Math.random() * 0.06,
+    burst: false,
+    vx: 0,
+    vy: 0,
   });
+
+  const burstPetal = (cx, cy) => {
+    const p = petal(cy);
+    const angle = Math.random() * Math.PI * 2;
+    const force = 140 + Math.random() * 260;
+    p.x = cx;
+    p.y = cy;
+    p.vx = Math.cos(angle) * force;
+    p.vy = Math.sin(angle) * force - 80;
+    p.burst = true;
+    p.alpha = 0.8 + Math.random() * 0.2;
+    return p;
+  };
+
+  function drawPetal(p, x) {
+    const s = p.size;
+    const tumble = Math.cos(p.flip);
+    const face = 0.5 + 0.5 * Math.abs(tumble);
+    ctx.save();
+    ctx.translate(x, p.y);
+    ctx.rotate(p.rot);
+    ctx.scale(face, 1);
+    ctx.globalAlpha = p.alpha * (0.8 + 0.2 * Math.abs(tumble));
+
+    const light = Math.round(255 * p.tint);
+    const mid = Math.round(232 * p.tint);
+    const shade = Math.round(198 * p.tint);
+
+    // White rose petal: tapered base, broad rounded rim, slight cup.
+    const petalPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(0, s * 0.68);
+      ctx.bezierCurveTo(-s * 0.16, s * 0.58, -s * 0.58, s * 0.28, -s * 0.62, -s * 0.08);
+      ctx.bezierCurveTo(-s * 0.66, -s * 0.46, -s * 0.34, -s * 0.8, 0, -s * 0.84);
+      ctx.bezierCurveTo(s * 0.34, -s * 0.8, s * 0.66, -s * 0.46, s * 0.62, -s * 0.08);
+      ctx.bezierCurveTo(s * 0.58, s * 0.28, s * 0.16, s * 0.58, 0, s * 0.68);
+      ctx.closePath();
+    };
+
+    petalPath();
+    const body = ctx.createLinearGradient(-s * 0.45, -s * 0.8, s * 0.4, s * 0.6);
+    body.addColorStop(0, `rgb(${light},${light},${Math.round(light * 0.995)})`);
+    body.addColorStop(0.5, `rgb(${Math.round(244 * p.tint)},${Math.round(240 * p.tint)},${Math.round(232 * p.tint)})`);
+    body.addColorStop(1, `rgb(${shade},${Math.round(shade * 0.98)},${Math.round(shade * 0.94)})`);
+    ctx.fillStyle = body;
+    ctx.fill();
+
+    ctx.save();
+    petalPath();
+    ctx.clip();
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.68);
+    ctx.bezierCurveTo(-s * 0.16, s * 0.58, -s * 0.58, s * 0.28, -s * 0.62, -s * 0.08);
+    ctx.bezierCurveTo(-s * 0.66, -s * 0.46, -s * 0.34, -s * 0.8, 0, -s * 0.84);
+    ctx.lineTo(0, s * 0.68);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255,255,255,${0.12 + 0.1 * Math.max(0, tumble)})`;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.54);
+    ctx.quadraticCurveTo(s * 0.03, 0, 0, -s * 0.68);
+    ctx.strokeStyle = "rgba(188, 176, 162, 0.34)";
+    ctx.lineWidth = Math.max(0.7, s * 0.038);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -451,8 +530,11 @@ function startSnow() {
     canvas.width = w * dpr;
     canvas.height = h * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const count = Math.round(Math.min(200, (w * h) / 9000));
-    flakes = Array.from({ length: count }, () => flake(Math.random() * h));
+    const count = Math.round(Math.min(48, Math.max(22, (w * h) / 28000)));
+    const falling = petals.filter((p) => !p.burst);
+    petals = falling.length
+      ? falling.concat(Array.from({ length: Math.max(0, count - falling.length) }, () => petal(Math.random() * h)))
+      : Array.from({ length: count }, () => petal(-Math.random() * h * 0.35));
   }
   window.addEventListener("resize", resize);
   resize();
@@ -462,28 +544,44 @@ function startSnow() {
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     ctx.clearRect(0, 0, w, h);
-    for (const f of flakes) {
-      f.y += f.speed * dt;
-      f.phase += dt;
-      if (f.y - f.r > h) Object.assign(f, flake(-f.r));
-      const x = f.x + Math.sin(f.phase) * f.sway;
-      ctx.globalAlpha = f.alpha;
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.arc(x, f.y, f.r, 0, Math.PI * 2);
-      ctx.fill();
+    for (const p of petals) {
+      if (p.burst) {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 220 * dt;
+        p.vx *= 0.985;
+        if (p.vy > p.speed) p.burst = false;
+      } else {
+        p.y += p.speed * dt;
+      }
+      p.phase += dt * 0.85;
+      p.rot += p.spin * dt;
+      p.flip += p.flipSpeed * dt;
+      if (p.y - p.size * 1.2 > h) Object.assign(p, petal(-p.size * 1.2));
+      drawPetal(p, p.burst ? p.x : p.x + Math.sin(p.phase) * p.sway);
     }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  return {
+    burst(cx, cy, n = 56) {
+      petals.push(...Array.from({ length: n }, () => burstPetal(cx, cy)));
+    },
+  };
 }
 
-startSnow();
-
 // ---------- start ----------
-document.getElementById("startBtn").addEventListener("click", () => {
-  document.getElementById("start").remove();
-  // document.getElementById("hint").hidden = false;
+document.getElementById("startBtn").addEventListener("click", async () => {
+  const start = document.getElementById("start");
+  const btn = document.getElementById("startBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+
+  const rect = btn.getBoundingClientRect();
+  const petals = startPetals();
+  petals.burst(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  start.classList.add("fade");
 
   // Intro music plays while the first message types out.
   introMusic.play().catch(() => {});
@@ -491,6 +589,7 @@ document.getElementById("startBtn").addEventListener("click", () => {
   // Unlock audio playback now (browsers need a click); real playback starts later.
   music.play().then(() => { music.pause(); music.currentTime = 0; }).catch(() => {});
 
-  // screen.addEventListener("pointerdown", () => { fast = true; });
+  await sleep(1100);
+  start.remove();
   run();
 });
