@@ -306,7 +306,7 @@ function resize(){const W=innerWidth,H=innerHeight;cam.aspect=W/H;cam.updateProj
 addEventListener('resize',resize);resize();
 
 /* ---------------- words above the rose: fade in, then blow away like dust ---------------- */
-const WORDS="Even if we're no longer us, but this is still for you", W_IN=15, W_OUT=20, SWEEP=1.4; // seconds; SWEEP = time for the dust to cross the text
+const WORDS="Even if we're no longer us, but this is still for you", W_IN=15, W_OUT=23, SWEEP=3; // seconds; SWEEP = time for the dust to cross the text
 const words=document.getElementById('words'), wx=words.getContext('2d');
 let dust=[], wBox=null, wFont='', wLoading=false;
 function buildWords(){const W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
