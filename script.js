@@ -10,7 +10,7 @@ const IMAGE_CHAR_DELAY = 10; // milliseconds per character of the ascii picture
 
 // Sorry I didn't hear the whole story from you that day. Maybe you got upset after seeing my messages, so I thought I'd ask you about it later. But, it was already too late. You had blocked me, and even though I wanted to talk to you, you weren't willing to talk to me.
 
-const MSG = `Hii, what's up!!
+const MSG = `Heyy, what's up!!
 
 I hope you're well and enjoying your everyday life ❤️
 
